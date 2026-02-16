@@ -1,0 +1,1413 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
+import { 
+  Menu, X, Camera, LogOut, MapPin, 
+  Instagram, Facebook, Mail, Phone, Star, Check, 
+  Clock, Shield, Trash2, Loader2,
+  Waves, Utensils, Music, Trees, 
+  LayoutDashboard, Users, Image as ImageIcon,
+  CalendarCheck, AlertCircle, Bot, Send, MessageSquare,
+  Lock, Eye, Navigation, ExternalLink, ChevronDown, CheckCircle, XCircle, Upload, Maximize2, Plus, ArrowLeft, ChefHat, PartyPopper, MessageCircle, UserCircle, Calendar, User, Smartphone
+} from 'lucide-react';
+
+// Firebase Imports
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword, 
+  signOut, 
+  onAuthStateChanged,
+  signInWithCustomToken,
+  signInAnonymously,
+  updateProfile
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  doc, 
+  updateDoc, 
+  deleteDoc, 
+  serverTimestamp,
+  query,
+  orderBy,
+  where
+} from 'firebase/firestore';
+
+// --- GEMINI API CONFIGURATION ---
+
+const apiKey = ""; // Injected by environment
+const GEMINI_MODEL = "gemini-2.5-flash-preview-09-2025";
+
+async function callGemini(prompt, systemInstruction = "") {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+  
+  const payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    systemInstruction: { parts: [{ text: systemInstruction }] }
+  };
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+       const errorData = await response.json().catch(() => ({}));
+       console.error("Gemini API Error Response:", errorData);
+       throw new Error(`HTTP Error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    
+    if (data.error) {
+      throw new Error(data.error.message);
+    }
+    
+    return data.candidates?.[0]?.content?.parts?.[0]?.text || "Lo siento, no pude generar una respuesta.";
+  } catch (error) {
+    console.error("Gemini API Error:", error);
+    return "Hubo un problema al conectar con el asistente. Por favor intenta más tarde.";
+  }
+}
+
+// --- CONFIGURATION & CONSTANTS ---
+
+const ADMIN_EMAIL = "exe.main.darwin@gmail.com";
+const ADMIN_PASS_DEMO = "runayda<3";
+
+const HARDCODED_PHOTOS = [
+    { id: 'stock-1', url: 'https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+    { id: 'stock-2', url: 'https://images.unsplash.com/photo-1596914686866-b39f401927a7?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+    { id: 'stock-3', url: 'https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+    { id: 'stock-4', url: 'https://images.unsplash.com/photo-1576013551627-0cc20b96c2a7?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+    { id: 'stock-5', url: 'https://images.unsplash.com/photo-1583532452513-a02186582ccd?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+    { id: 'stock-6', url: 'https://images.unsplash.com/photo-1519225421980-715cb0202128?auto=format&fit=crop&w=800&q=80', userEmail: 'Quinta' }, 
+];
+
+const AMENITIES = [
+  { 
+    icon: <Music className="w-6 h-6 md:w-8 md:h-8 text-amber-500" />, 
+    title: "Ambiente & Diversión", 
+    desc: "Piscina cristalina y sonido envolvente para la atmósfera perfecta." 
+  },
+  { 
+    icon: <Utensils className="w-6 h-6 md:w-8 md:h-8 text-amber-500" />, 
+    title: "Sabor a Leña", 
+    desc: "Horno de leña tradicional y parrilla para un sabor auténtico." 
+  },
+  { 
+    icon: <Shield className="w-6 h-6 md:w-8 md:h-8 text-amber-500" />, 
+    title: "Seguridad Integral", 
+    desc: "Privacidad absoluta, puertas cerradas y vigilancia 24/7." 
+  },
+  { 
+    icon: <Trees className="w-6 h-6 md:w-8 md:h-8 text-amber-500" />, 
+    title: "Entorno Virgen", 
+    desc: "Montañas, flora nativa y fauna local (monos) en su hábitat." 
+  },
+];
+
+// --- ANIMATION VARIANTS ---
+
+const fadeInUp = {
+  hidden: { opacity: 0, y: 40 },
+  visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut" } }
+};
+
+const staggerContainer = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.2
+    }
+  }
+};
+
+// --- FIREBASE SETUP ---
+
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// --- COMPONENTS ---
+
+const Button = ({ children, onClick, variant = 'primary', className = '', type = 'button', disabled = false, ...props }) => {
+  const baseStyle = "px-6 py-3.5 rounded-full font-medium transition-all duration-300 flex items-center justify-center gap-2 relative overflow-hidden group disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 touch-manipulation shadow-sm";
+  const variants = {
+    primary: "bg-emerald-900 text-white hover:bg-emerald-800 shadow-lg hover:shadow-emerald-900/30",
+    secondary: "bg-stone-100 text-stone-800 hover:bg-stone-200",
+    outline: "border border-stone-300 text-stone-600 hover:border-emerald-800 hover:text-emerald-800 bg-white/50 backdrop-blur-sm",
+    danger: "bg-red-50 text-red-600 hover:bg-red-100 border border-red-100",
+    success: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border border-emerald-200",
+    gold: "bg-gradient-to-r from-amber-500 to-amber-600 text-white hover:to-amber-700 shadow-lg shadow-amber-600/30",
+    ai: "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg hover:shadow-purple-500/30"
+  };
+
+  return (
+    <motion.button
+      whileHover={!disabled ? { scale: 1.02 } : {}}
+      whileTap={!disabled ? { scale: 0.96 } : {}}
+      className={`${baseStyle} ${variants[variant]} ${className}`}
+      onClick={onClick}
+      type={type}
+      disabled={disabled}
+      {...props}
+    >
+      <span className="relative z-10 flex items-center gap-2 text-sm md:text-base">{children}</span>
+    </motion.button>
+  );
+};
+
+const Input = ({ label, error, icon: Icon, ...props }) => (
+  <div className="flex flex-col gap-1.5 mb-4 w-full">
+    {label && <label className="text-sm font-medium text-stone-600 ml-1">{label}</label>}
+    <div className="relative group">
+      {Icon && (
+        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-stone-400 group-focus-within:text-emerald-700 transition-colors">
+          <Icon size={18} />
+        </div>
+      )}
+      <input 
+        className={`w-full ${Icon ? 'pl-11' : 'px-4'} py-3.5 rounded-2xl bg-white/80 backdrop-blur-sm border ${error ? 'border-red-400 focus:ring-red-200' : 'border-stone-200 focus:border-emerald-800 focus:ring-emerald-100'} focus:ring-4 outline-none transition-all placeholder:text-stone-400 shadow-sm text-base`}
+        {...props}
+      />
+    </div>
+    {error && <span className="text-xs text-red-500 ml-1 flex items-center gap-1"><AlertCircle size={10}/> {error}</span>}
+  </div>
+);
+
+const Section = ({ children, className = "", id = "" }) => (
+  <section id={id} className={`py-16 md:py-32 px-6 ${className}`}>
+    <div className="max-w-7xl mx-auto">
+      {children}
+    </div>
+  </section>
+);
+
+// --- AUTH MODAL ---
+const AuthModal = ({ onClose, onLoginSuccess, onManualLogin }) => {
+  const [view, setView] = useState('login'); 
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState(''); 
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+    
+    if (view === 'login' && email.toLowerCase() === ADMIN_EMAIL.toLowerCase() && password === ADMIN_PASS_DEMO) {
+        setTimeout(() => {
+            onManualLogin({ uid: 'admin-demo-user', email: ADMIN_EMAIL, displayName: 'Administrador', isAnonymous: false });
+            setLoading(false);
+        }, 1000);
+        return;
+    }
+
+    try {
+      if (view === 'login') {
+        await signInWithEmailAndPassword(auth, email, password);
+      } else {
+        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(userCredential.user, { displayName: name });
+      }
+      onLoginSuccess();
+    } catch (err) {
+      console.error(err);
+      if (err.code === 'auth/operation-not-allowed') {
+          setError('El registro público está cerrado por seguridad. Usa las credenciales de Admin.');
+      } else {
+          setError('Credenciales incorrectas o error de conexión.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-stone-900/60 backdrop-blur-md p-0 sm:p-4">
+      <motion.div 
+        initial={{ opacity: 0, y: 100 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 100 }}
+        className="bg-white w-full max-w-md overflow-hidden rounded-t-[2.5rem] sm:rounded-[2.5rem] shadow-2xl relative flex flex-col max-h-[90vh] sm:max-h-none"
+      >
+        <div className="h-28 sm:h-32 bg-emerald-900 relative overflow-hidden flex items-center justify-center shrink-0">
+            <div className="absolute inset-0 opacity-20 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')]"></div>
+            <h2 className="relative z-10 text-2xl sm:text-3xl font-serif font-bold text-white">
+              {view === 'login' ? 'Bienvenido' : 'Únete a Nosotros'}
+            </h2>
+            <button onClick={onClose} className="absolute top-6 right-6 text-white/60 hover:text-white transition-colors p-2"><X size={20} /></button>
+        </div>
+
+        <div className="p-8 overflow-y-auto">
+          <div className="flex bg-stone-100 p-1.5 rounded-2xl mb-8 relative">
+             <motion.div 
+               className="absolute top-1.5 bottom-1.5 w-[calc(50%-6px)] bg-white rounded-xl shadow-sm z-0"
+               animate={{ x: view === 'login' ? 0 : '100%' }}
+               transition={{ type: "spring", stiffness: 300, damping: 30 }}
+             />
+             <button onClick={() => { setView('login'); setError(''); }} className={`flex-1 relative z-10 py-3 text-sm font-bold text-center transition-colors ${view === 'login' ? 'text-emerald-900' : 'text-stone-500'}`}>Ingresar</button>
+             <button onClick={() => { setView('register'); setError(''); }} className={`flex-1 relative z-10 py-3 text-sm font-bold text-center transition-colors ${view === 'register' ? 'text-emerald-900' : 'text-stone-500'}`}>Registrarse</button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <AnimatePresence mode="popLayout">
+              {view === 'register' && (
+                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
+                  <Input placeholder="Nombre Completo" value={name} onChange={(e) => setName(e.target.value)} required icon={Users} />
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <Input type="email" placeholder="correo@ejemplo.com" value={email} onChange={(e) => setEmail(e.target.value)} required icon={Mail} />
+            <Input type="password" placeholder="Contraseña" value={password} onChange={(e) => setPassword(e.target.value)} required icon={Shield} />
+
+            {error && (
+              <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="bg-red-50 text-red-600 px-4 py-3 rounded-xl text-sm border border-red-100 flex items-center gap-2">
+                <AlertCircle size={16} /> {error}
+              </motion.div>
+            )}
+
+            <Button type="submit" className="w-full !py-4 text-lg shadow-xl" disabled={loading} variant="gold">
+              {loading ? <Loader2 className="animate-spin" /> : (view === 'login' ? 'Iniciar Sesión' : 'Continuar')}
+            </Button>
+          </form>
+
+          <div className="mt-8 pt-6 border-t border-stone-100 flex flex-col items-center gap-2">
+             <p className="text-[10px] uppercase tracking-wider text-stone-400 font-bold">Acceso Rápido (Admin)</p>
+             <button 
+                onClick={() => { setEmail(ADMIN_EMAIL); setPassword(ADMIN_PASS_DEMO); setView('login'); }}
+                className="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium px-4 py-2 rounded-lg transition-colors border border-emerald-200"
+             >
+               Autocompletar Credenciales
+             </button>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
+// --- CONTENT SECTIONS ---
+
+const About = () => (
+  <Section id="about" className="bg-white relative">
+    <div className="grid md:grid-cols-12 gap-12 items-center">
+      <motion.div 
+        variants={staggerContainer}
+        initial="hidden"
+        whileInView="visible"
+        viewport={{ once: true, amount: 0.3 }}
+        className="md:col-span-6 relative"
+      >
+         <div className="grid grid-cols-2 gap-4">
+            <motion.img 
+              variants={fadeInUp} 
+              src="https://images.unsplash.com/photo-1540541338287-41700207dee6?auto=format&fit=crop&w=800&q=80" 
+              className="rounded-[2rem] mt-12 shadow-xl object-cover h-64 md:h-80 w-full hover:scale-[1.02] transition-transform duration-500" 
+              alt="Hamacas Relax" 
+            />
+            <motion.div className="space-y-4">
+               <motion.img 
+                 variants={fadeInUp} 
+                 src="https://images.unsplash.com/photo-1622396481328-9b1b78cdd9fd?auto=format&fit=crop&w=800&q=80" 
+                 className="rounded-[2rem] shadow-xl object-cover h-40 w-full hover:scale-[1.02] transition-transform duration-500" 
+                 alt="Pasarela Madera" 
+               />
+               <motion.img 
+                 variants={fadeInUp} 
+                 src="https://images.unsplash.com/photo-1589553416260-f586c8f1514f?auto=format&fit=crop&w=800&q=80" 
+                 className="rounded-[2rem] shadow-xl object-cover h-40 w-full hover:scale-[1.02] transition-transform duration-500" 
+                 alt="Naturaleza" 
+               />
+            </motion.div>
+         </div>
+         <div className="absolute -z-10 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-stone-100 rounded-full blur-3xl opacity-50"></div>
+      </motion.div>
+      
+      <motion.div 
+        initial={{ opacity: 0, x: 50 }}
+        whileInView={{ opacity: 1, x: 0 }}
+        viewport={{ once: true }}
+        transition={{ duration: 0.8 }}
+        className="md:col-span-6"
+      >
+        <span className="text-amber-600 font-bold tracking-widest text-xs uppercase mb-2 block">Filosofía</span>
+        <h2 className="text-4xl md:text-5xl font-serif font-bold text-emerald-950 mb-8 leading-tight">Un Santuario <br/>Privado.</h2>
+        <div className="space-y-6 text-stone-600 text-lg leading-relaxed">
+          <p>
+            En <strong className="text-emerald-800">Marianita de Jesús</strong>, entendemos que la verdadera exclusividad significa privacidad total. Por eso, al reservar con nosotros, <strong>cerramos las puertas</strong> al mundo exterior. El espacio es enteramente tuyo.
+          </p>
+          <p>
+            Estamos ubicados en un entorno privilegiado de montañas vírgenes, donde la naturaleza cobra vida. Podrás disfrutar del canto de aves y, con suerte, avistar <strong>monos</strong> y otra fauna ecuatoriana en su hábitat natural.
+          </p>
+          
+          <div className="flex flex-col gap-4 pt-4">
+             <div className="flex items-center gap-4 p-4 rounded-2xl bg-stone-50 border border-stone-100"><div className="bg-white p-2 rounded-xl shadow-sm"><Lock className="text-amber-600" size={20} /></div><p className="text-sm font-medium text-emerald-900">Privacidad Absoluta (Puertas Cerradas)</p></div>
+             <div className="flex items-center gap-4 p-4 rounded-2xl bg-stone-50 border border-stone-100"><div className="bg-white p-2 rounded-xl shadow-sm"><Eye className="text-amber-600" size={20} /></div><p className="text-sm font-medium text-emerald-900">Vigilancia 24/7 y Cámaras Funcionales</p></div>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  </Section>
+);
+
+const AIConcierge = () => {
+    const [messages, setMessages] = useState([
+        { role: 'system', text: '¡Hola! Soy tu asistente virtual de la Quinta Marianita de Jesús. ¿En qué puedo ayudarte hoy? Puedo darte información sobre precios, ubicación o servicios.' }
+    ]);
+    const [input, setInput] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [isOpen, setIsOpen] = useState(false);
+    const scrollRef = useRef(null);
+
+    const handleSend = async (e) => {
+        e.preventDefault();
+        if (!input.trim()) return;
+
+        const userMsg = { role: 'user', text: input };
+        setMessages(prev => [...prev, userMsg]);
+        setInput('');
+        setLoading(true);
+
+        const systemPrompt = "Eres un asistente amable y servicial de 'Quinta Marianita de Jesús', un lugar de eventos y descanso exclusivo en Santa Ana, Manabí, Ecuador. Características: Privacidad total (se cierra el local para el grupo), piscina, horno de leña, naturaleza (monos, aves), ideal para bodas y retiros. Responde de forma concisa y acogedora.";
+        
+        const responseText = await callGemini(input, systemPrompt);
+        
+        setMessages(prev => [...prev, { role: 'system', text: responseText }]);
+        setLoading(false);
+    };
+
+    useEffect(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }, [messages, isOpen]);
+
+    return (
+        <div className="fixed bottom-6 right-6 z-40">
+            <AnimatePresence>
+                {isOpen && (
+                    <motion.div 
+                        initial={{ opacity: 0, y: 20, scale: 0.9 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 20, scale: 0.9 }}
+                        className="bg-white rounded-3xl shadow-2xl border border-stone-100 w-80 md:w-96 mb-4 overflow-hidden flex flex-col max-h-[500px]"
+                    >
+                        <div className="bg-emerald-900 p-4 flex justify-between items-center text-white">
+                            <div className="flex items-center gap-2">
+                                <Bot size={20} />
+                                <span className="font-bold">Asistente Virtual</span>
+                            </div>
+                            <button onClick={() => setIsOpen(false)}><X size={18} /></button>
+                        </div>
+                        <div className="p-4 overflow-y-auto flex-1 bg-stone-50 space-y-3" ref={scrollRef}>
+                            {messages.map((msg, idx) => (
+                                <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${msg.role === 'user' ? 'bg-amber-100 text-amber-900 rounded-br-none' : 'bg-white text-stone-700 shadow-sm rounded-bl-none'}`}>
+                                        {msg.text}
+                                    </div>
+                                </div>
+                            ))}
+                            {loading && <div className="text-stone-400 text-xs flex gap-1 items-center justify-start ml-2"><Loader2 size={12} className="animate-spin" /> Escribiendo...</div>}
+                        </div>
+                        <form onSubmit={handleSend} className="p-3 bg-white border-t border-stone-100 flex gap-2">
+                            <input 
+                                value={input} 
+                                onChange={e => setInput(e.target.value)}
+                                placeholder="Escribe tu pregunta..."
+                                className="flex-1 bg-stone-50 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
+                            <button type="submit" disabled={loading} className="bg-emerald-900 text-white p-2 rounded-xl hover:bg-emerald-800 disabled:opacity-50"><Send size={16} /></button>
+                        </form>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+            <button 
+                onClick={() => setIsOpen(!isOpen)}
+                className="bg-emerald-900 hover:bg-emerald-800 text-white p-4 rounded-full shadow-lg hover:shadow-xl transition-all hover:scale-105 group"
+            >
+                <MessageSquare size={24} />
+                <span className="absolute right-0 top-0 flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
+                </span>
+            </button>
+        </div>
+    );
+};
+
+const Amenities = () => (
+  <Section id="offerings" className="bg-stone-50">
+    <div className="text-center mb-16 md:mb-24">
+      <span className="text-amber-600 font-bold tracking-widest text-xs uppercase mb-3 block">Comodidades</span>
+      <h2 className="text-4xl md:text-5xl font-serif font-bold text-emerald-950 mb-6">Experiencias Inolvidables</h2>
+      <p className="text-stone-500 max-w-xl mx-auto text-lg">Diseñamos cada detalle para ofrecerte confort, diversión y naturaleza en un solo lugar.</p>
+    </div>
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-8">
+        {AMENITIES.map((item, idx) => (
+        <motion.div key={idx} whileHover={{ y: -5 }} className="bg-white p-8 rounded-[2.5rem] shadow-lg shadow-stone-200/50 flex flex-col items-center text-center transition-all border border-stone-100 h-full justify-center group relative overflow-hidden">
+            <div className="relative z-10 w-20 h-20 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-500 shadow-inner">{item.icon}</div>
+            <h3 className="relative z-10 font-serif font-bold text-xl text-emerald-950 mb-3">{item.title}</h3>
+            <p className="relative z-10 text-stone-500 text-sm leading-relaxed">{item.desc}</p>
+        </motion.div>
+        ))}
+    </div>
+  </Section>
+);
+
+const BookingSection = ({ user, onBook, onViewLogin }) => {
+    const [formData, setFormData] = useState({ 
+        name: '', 
+        email: '', 
+        phone: '', 
+        date: '', 
+        time: '', 
+        guests: 20, 
+        occasion: 'Reunión Familiar' 
+    });
+    const [status, setStatus] = useState('idle');
+
+    // Auto-fill user data if logged in
+    useEffect(() => {
+        if (user) {
+            setFormData(prev => ({
+                ...prev,
+                name: user.displayName || '',
+                email: user.email || ''
+            }));
+        }
+    }, [user]);
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        setStatus('submitting');
+        await onBook({ 
+            ...formData, 
+            userId: user ? user.uid : 'guest', 
+            status: 'Pending Request' 
+        });
+        setStatus('success');
+        setTimeout(() => {
+            setStatus('idle');
+            setFormData({ name: '', email: '', phone: '', date: '', time: '', guests: 20, occasion: 'Reunión Familiar' });
+        }, 3000);
+    };
+
+    return (
+        <Section id="contact" className="bg-stone-900 text-white relative overflow-hidden">
+             <div className="absolute top-0 left-0 w-full h-full opacity-20 bg-[url('https://www.transparenttextures.com/patterns/wood-pattern.png')] pointer-events-none"></div>
+             
+             <div className="text-center mb-12 relative z-10">
+                 <span className="text-amber-500 font-bold tracking-widest text-xs uppercase mb-2 block">Reservas</span>
+                 <h2 className="text-4xl md:text-5xl font-serif font-bold">Empieza tu Historia</h2>
+                 <p className="text-stone-400 mt-4 text-lg max-w-2xl mx-auto">Cuéntanos tus planes. Nos pondremos en contacto contigo para personalizar cada detalle.</p>
+             </div>
+
+             <div className="grid lg:grid-cols-2 gap-12 max-w-7xl mx-auto relative z-10">
+                 
+                 {/* Map & Contact Info Column */}
+                 <div className="space-y-8">
+                     {/* Map Card */}
+                     <div className="bg-white/5 backdrop-blur-sm p-2 rounded-[2.5rem] border border-white/10 overflow-hidden shadow-2xl h-[300px] lg:h-[400px]">
+                        <iframe 
+                            src="https://maps.google.com/maps?width=100%25&height=100%25&hl=es&q=Quinta%20Recreacional%20Marianita%20de%20Jesus%2C%20Santa%20Ana%2C%20Manabi&t=&z=15&ie=UTF8&iwloc=B&output=embed"
+                            width="100%" 
+                            height="100%" 
+                            style={{ border: 0, borderRadius: '2rem', filter: 'grayscale(0.2) contrast(1.1)' }} 
+                            allowFullScreen="" 
+                            loading="lazy"
+                            title="Ubicación"
+                        ></iframe>
+                     </div>
+
+                     {/* Contact Details */}
+                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                         <a 
+                            href="https://wa.me/593999693683" 
+                            target="_blank" 
+                            rel="noopener noreferrer" 
+                            className="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col items-center text-center hover:bg-white/10 transition-colors group cursor-pointer"
+                         >
+                             <div className="w-10 h-10 rounded-full bg-amber-500/20 text-amber-500 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform"><Phone size={20} /></div>
+                             <p className="text-xs text-stone-400 uppercase font-bold mb-1">WhatsApp</p>
+                             <p className="text-sm font-medium text-white group-hover:text-amber-400 transition-colors">+593 99 969 3683</p>
+                         </a>
+                         
+                         <a 
+                            href="https://maps.app.goo.gl/bSuGsLEbJeLuAASK6"
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            className="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col items-center text-center hover:bg-white/10 transition-colors group cursor-pointer"
+                         >
+                             <div className="w-10 h-10 rounded-full bg-amber-500/20 text-amber-500 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform"><MapPin size={20} /></div>
+                             <p className="text-xs text-stone-400 uppercase font-bold mb-1">Visítanos</p>
+                             <p className="text-sm font-medium text-white group-hover:text-amber-400 transition-colors">Santa Ana, Manabí</p>
+                         </a>
+
+                         <a 
+                            href="mailto:marianitadejesusinfoec@proton.me"
+                            className="bg-white/5 p-4 rounded-2xl border border-white/10 flex flex-col items-center text-center hover:bg-white/10 transition-colors group cursor-pointer"
+                         >
+                             <div className="w-10 h-10 rounded-full bg-amber-500/20 text-amber-500 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform"><Mail size={20} /></div>
+                             <p className="text-xs text-stone-400 uppercase font-bold mb-1">Escríbenos</p>
+                             <p className="text-sm font-medium text-white group-hover:text-amber-400 transition-colors break-words w-full px-2 text-[10px] sm:text-xs">marianitadejesusinfoec@proton.me</p>
+                         </a>
+                     </div>
+                 </div>
+
+                 {/* Reservation Form Column */}
+                 <div className="bg-white p-8 md:p-10 rounded-[2.5rem] text-stone-900 shadow-2xl">
+                    {status === 'success' ? (
+                        <div className="h-full flex flex-col items-center justify-center text-center py-12">
+                            <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center text-green-600 mb-6"><Check size={40} /></div>
+                            <h3 className="text-3xl font-serif font-bold text-emerald-950 mb-4">¡Solicitud Recibida!</h3>
+                            <p className="text-stone-500 text-lg">Gracias por tu interés. Nos pondremos en contacto contigo en breve para confirmar los detalles.</p>
+                            <Button variant="outline" className="mt-8" onClick={() => setStatus('idle')}>Nueva Solicitud</Button>
+                        </div>
+                    ) : (
+                     <form onSubmit={handleSubmit} className="space-y-5">
+                         <div className="mb-6">
+                             <h3 className="text-2xl font-serif font-bold text-emerald-950">Formulario de Reserva</h3>
+                             <p className="text-stone-500 text-sm">Completa tus datos para verificar disponibilidad.</p>
+                         </div>
+
+                         {/* Personal Info */}
+                         <div className="space-y-4">
+                             <div>
+                                 <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Nombre Completo</label>
+                                 <div className="relative">
+                                     <User className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                     <input 
+                                        type="text" 
+                                        required 
+                                        placeholder="Tu nombre"
+                                        value={formData.name} 
+                                        onChange={e => setFormData({...formData, name: e.target.value})} 
+                                        className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all" 
+                                     />
+                                 </div>
+                             </div>
+                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                 <div>
+                                     <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Email</label>
+                                     <div className="relative">
+                                         <Mail className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                         <input 
+                                            type="email" 
+                                            required 
+                                            placeholder="tucorreo@ejemplo.com"
+                                            value={formData.email} 
+                                            onChange={e => setFormData({...formData, email: e.target.value})} 
+                                            className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all" 
+                                         />
+                                     </div>
+                                 </div>
+                                 <div>
+                                     <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Teléfono</label>
+                                     <div className="relative">
+                                         <Smartphone className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                         <input 
+                                            type="tel" 
+                                            required 
+                                            placeholder="099..."
+                                            value={formData.phone} 
+                                            onChange={e => setFormData({...formData, phone: e.target.value})} 
+                                            className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all" 
+                                         />
+                                     </div>
+                                 </div>
+                             </div>
+                         </div>
+
+                         <div className="h-px bg-stone-100 my-4"></div>
+
+                         {/* Event Details */}
+                         <div className="grid grid-cols-2 gap-4">
+                             <div>
+                                 <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Fecha</label>
+                                 <div className="relative">
+                                     <Calendar className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                     <input 
+                                        type="date" 
+                                        required 
+                                        value={formData.date} 
+                                        onChange={e => setFormData({...formData, date: e.target.value})} 
+                                        className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all text-stone-600" 
+                                     />
+                                 </div>
+                             </div>
+                             <div>
+                                 <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Hora</label>
+                                 <div className="relative">
+                                     <Clock className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                     <input 
+                                        type="time" 
+                                        required 
+                                        value={formData.time} 
+                                        onChange={e => setFormData({...formData, time: e.target.value})} 
+                                        className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all text-stone-600" 
+                                     />
+                                 </div>
+                             </div>
+                         </div>
+
+                         <div className="grid grid-cols-2 gap-4">
+                            <div>
+                                <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Invitados</label>
+                                <div className="relative">
+                                    <Users className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                    <input 
+                                        type="number" 
+                                        min="1"
+                                        placeholder="Total"
+                                        required
+                                        value={formData.guests} 
+                                        onChange={e => setFormData({...formData, guests: e.target.value})} 
+                                        className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all" 
+                                    />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-stone-500 uppercase ml-1 mb-1 block">Motivo</label>
+                                <div className="relative">
+                                    <PartyPopper className="absolute left-4 top-3.5 text-stone-400" size={18} />
+                                    <select 
+                                        value={formData.occasion} 
+                                        onChange={e => setFormData({...formData, occasion: e.target.value})} 
+                                        className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-xl focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 outline-none transition-all text-stone-600 appearance-none"
+                                    >
+                                        {['Reunión Familiar', 'Cumpleaños', 'Boda', 'Retiro Corporativo', 'Otro'].map(o => <option key={o} value={o}>{o}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                         </div>
+
+                         <Button type="submit" variant="gold" className="w-full !py-4 text-lg mt-6 shadow-xl" disabled={status === 'submitting'}>
+                             {status === 'submitting' ? <Loader2 className="animate-spin" /> : 'Solicitar Disponibilidad'}
+                         </Button>
+                     </form>
+                    )}
+                 </div>
+             </div>
+        </Section>
+    );
+};
+
+// --- REVIEWS SECTION ---
+const ReviewsSection = ({ user, reviews, onAddReview, onDeleteReview, onViewLogin }) => {
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [loading, setLoading] = useState(false);
+  const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!comment.trim()) return;
+    setLoading(true);
+    await onAddReview(comment, rating);
+    setComment('');
+    setRating(5);
+    setLoading(false);
+  };
+
+  return (
+    <Section id="reviews" className="bg-white">
+      <div className="text-center mb-12">
+         <span className="text-amber-600 font-bold tracking-widest text-xs uppercase mb-3 block">Testimonios</span>
+         <h2 className="text-4xl font-serif font-bold text-emerald-950 mb-4">Experiencias Reales</h2>
+         <p className="text-stone-500 max-w-xl mx-auto">Lo que nuestros huéspedes dicen de su estancia en la Quinta.</p>
+      </div>
+
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-12">
+        {reviews.length === 0 && <p className="col-span-full text-center text-stone-400 italic">Sé el primero en dejar una reseña.</p>}
+        {reviews.map((review) => (
+          <motion.div 
+            key={review.id}
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="bg-stone-50 p-6 rounded-2xl border border-stone-100 relative group"
+          >
+             <div className="flex justify-between items-start mb-4">
+                <div className="flex items-center gap-3">
+                   <div className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 font-bold">
+                     {review.userName ? review.userName[0].toUpperCase() : 'A'}
+                   </div>
+                   <div>
+                     <p className="font-bold text-sm text-stone-800">{review.userName || 'Anónimo'}</p>
+                     <div className="flex text-amber-400 text-xs">
+                        {[...Array(5)].map((_, i) => (
+                          <Star key={i} size={12} fill={i < review.rating ? "currentColor" : "none"} strokeWidth={i < review.rating ? 0 : 2} className={i < review.rating ? "" : "text-stone-300"} />
+                        ))}
+                     </div>
+                   </div>
+                </div>
+                {user && (user.uid === review.userId || isAdmin) && (
+                  <button 
+                    onClick={() => onDeleteReview(review.id)}
+                    className="text-stone-400 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100"
+                    title="Eliminar comentario"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+             </div>
+             <p className="text-stone-600 text-sm leading-relaxed">"{review.text}"</p>
+          </motion.div>
+        ))}
+      </div>
+
+      <div className="max-w-2xl mx-auto bg-emerald-900/5 rounded-3xl p-8 border border-emerald-900/10">
+        {user ? (
+          <form onSubmit={handleSubmit}>
+            <h3 className="font-serif font-bold text-xl text-emerald-950 mb-4 text-center">Cuéntanos tu experiencia</h3>
+            <div className="flex justify-center gap-2 mb-6">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button 
+                  key={star} 
+                  type="button" 
+                  onClick={() => setRating(star)}
+                  className="transition-transform hover:scale-110 focus:outline-none"
+                >
+                  <Star 
+                    size={32} 
+                    className={star <= rating ? "text-amber-400 fill-amber-400" : "text-stone-300"} 
+                    strokeWidth={star <= rating ? 0 : 1.5}
+                  />
+                </button>
+              ))}
+            </div>
+            <textarea 
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="¿Qué fue lo que más te gustó?"
+              className="w-full p-4 rounded-xl border border-stone-200 focus:ring-2 focus:ring-emerald-500 outline-none mb-4 min-h-[100px] bg-white"
+              required
+            />
+            <div className="flex justify-center">
+              <Button type="submit" variant="primary" disabled={loading} className="w-full md:w-auto">
+                {loading ? <Loader2 className="animate-spin" /> : 'Publicar Reseña'}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="text-center">
+            <p className="text-stone-600 mb-4">Inicia sesión para compartir tu experiencia con nosotros.</p>
+            <Button onClick={onViewLogin} variant="outline" className="bg-white">Iniciar Sesión</Button>
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+};
+
+// --- GALLERY VIEW ---
+const GalleryView = ({ user, photos, onUpload, onDelete, onBack }) => {
+    const [newPhotoUrl, setNewPhotoUrl] = useState('');
+    const [showUpload, setShowUpload] = useState(false);
+    const [selectedPhoto, setSelectedPhoto] = useState(null); 
+    const [visibleCount, setVisibleCount] = useState(6);
+    const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+    useEffect(() => {
+        window.scrollTo(0, 0);
+    }, []);
+
+    const handleFileChange = (e) => {
+        const file = e.target.files[0];
+        if (file) {
+        if (file.size > 800 * 1024) { alert("La imagen es demasiado grande. Por favor selecciona una imagen menor a 800KB."); return; }
+        const reader = new FileReader();
+        reader.onloadend = () => { setNewPhotoUrl(reader.result); };
+        reader.readAsDataURL(file);
+        }
+    };
+
+    const handleUpload = (e) => {
+        e.preventDefault();
+        if (newPhotoUrl) { onUpload(newPhotoUrl); setNewPhotoUrl(''); setShowUpload(false); }
+    };
+
+  return (
+    <div className="bg-stone-50 min-h-screen pt-24 pb-12 px-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="flex flex-col md:flex-row justify-between items-end mb-12 gap-6">
+          <div className="w-full">
+            <button onClick={onBack} className="flex items-center gap-2 text-stone-500 hover:text-emerald-900 transition-colors mb-6 font-medium"><ArrowLeft size={20} /> Volver al Inicio</button>
+            <span className="text-amber-600 font-bold tracking-widest text-xs uppercase mb-2 block">Nuestra Colección</span>
+            <h2 className="text-4xl md:text-6xl font-serif font-bold text-emerald-950">Galería de Momentos</h2>
+          </div>
+          {user ? (
+            <Button variant="gold" onClick={() => setShowUpload(!showUpload)} className="whitespace-nowrap w-full md:w-auto"><Camera size={18} /> {showUpload ? 'Cerrar' : 'Subir Foto'}</Button>
+          ) : (
+             <p className="text-sm text-stone-400 italic text-right w-full md:w-auto">Inicia sesión para subir fotos.</p>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {showUpload && (
+            <motion.form initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="bg-white p-8 rounded-3xl mb-12 shadow-xl border border-stone-100 overflow-hidden" onSubmit={handleUpload}>
+              <div className="flex flex-col gap-6">
+                <div className="relative border-2 border-dashed border-emerald-200 rounded-2xl p-12 text-center hover:border-amber-500 transition-colors bg-stone-50/50">
+                  <input type="file" accept="image/*" onChange={handleFileChange} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" />
+                  <div className="flex flex-col items-center gap-3">
+                    {newPhotoUrl ? (
+                      <div className="relative w-48 h-48 rounded-xl overflow-hidden shadow-lg"><img src={newPhotoUrl} className="w-full h-full object-cover" alt="Preview" /></div>
+                    ) : (
+                      <>
+                        <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mb-2"><Upload size={32} /></div>
+                        <p className="text-stone-600 font-medium text-lg">Haz clic para seleccionar</p>
+                        <p className="text-stone-400 text-sm">JPG, PNG (Max 800KB)</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {newPhotoUrl && <div className="flex justify-end"><Button type="submit" variant="primary" className="whitespace-nowrap w-full md:w-auto">Publicar en Galería</Button></div>}
+              </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+
+        <div className="columns-1 md:columns-3 gap-6 space-y-6">
+           <AnimatePresence>
+             {photos.slice(0, visibleCount).map((photo, i) => (
+               <motion.div key={photo.id} initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.05 }} className="break-inside-avoid relative group rounded-3xl overflow-hidden shadow-md hover:shadow-2xl transition-all duration-300 bg-emerald-900 cursor-pointer" onClick={() => setSelectedPhoto(photo)}>
+                 <img src={photo.url} alt="Gallery" className="w-full object-cover transition-transform duration-700 group-hover:scale-110 opacity-95 group-hover:opacity-100" loading="lazy" />
+                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-6">
+                    <div className="flex justify-between items-end">
+                      <p className="text-white text-sm font-medium"><span className="text-amber-400 text-xs uppercase block mb-1 tracking-wider">Subido por</span>{photo.userEmail ? photo.userEmail.split('@')[0] : (photo.isAnonymous ? 'Invitado' : 'Admin')}</p>
+                       <div className="flex gap-2">
+                        {user && (user.uid === photo.userId || isAdmin) && !photo.id.startsWith('stock-') && (
+                            <button 
+                                onClick={(e) => { e.stopPropagation(); onDelete(photo.id); }} 
+                                className="w-8 h-8 rounded-full bg-red-500/80 hover:bg-red-600 flex items-center justify-center text-white backdrop-blur-md transition-colors"
+                            >
+                                <Trash2 size={16} />
+                            </button>
+                        )}
+                        <div className="w-8 h-8 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white"><Maximize2 size={16} /></div>
+                       </div>
+                    </div>
+                 </div>
+               </motion.div>
+             ))}
+           </AnimatePresence>
+        </div>
+
+        {photos.length > visibleCount && (
+          <div className="mt-16 flex justify-center">
+            <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} onClick={() => setVisibleCount(prev => prev + 6)} className="px-8 py-4 rounded-full bg-emerald-900 text-white font-medium hover:bg-emerald-800 transition-all shadow-xl flex items-center gap-2"><Plus size={20} /> Cargar más fotos</motion.button>
+          </div>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {selectedPhoto && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSelectedPhoto(null)} className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-xl flex items-center justify-center p-4 cursor-zoom-out">
+            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="relative max-w-6xl w-full max-h-[90vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
+              <img src={selectedPhoto.url} className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl" alt="Vista ampliada" />
+              <button onClick={() => setSelectedPhoto(null)} className="absolute -top-12 right-0 text-white/50 hover:text-white transition-colors"><X size={32} /></button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+// --- USER DASHBOARD ---
+
+const UserDashboard = ({ user, bookings, photos, reviews, onDeletePhoto, onDeleteReview, onBack }) => {
+  const [tab, setTab] = useState('bookings');
+
+  // Filter data for current user
+  const userBookings = bookings.filter(b => b.userId === user.uid);
+  const userPhotos = photos.filter(p => p.userId === user.uid);
+  const userReviews = reviews.filter(r => r.userId === user.uid);
+
+  return (
+    <div className="min-h-screen bg-stone-50 pt-28 pb-20 px-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="flex justify-between items-center mb-8">
+            <div>
+              <h1 className="text-3xl font-bold text-emerald-950 mb-1">Mi Cuenta</h1>
+              <p className="text-stone-500">Bienvenido, {user.displayName || 'Usuario'}</p>
+            </div>
+            <Button variant="outline" onClick={onBack} className="text-xs">Volver al Inicio</Button>
+        </div>
+
+        {/* Stats Summary */}
+        <div className="grid grid-cols-3 gap-4 mb-8">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-100 text-center">
+                <span className="block text-2xl font-bold text-emerald-800">{userBookings.length}</span>
+                <span className="text-xs text-stone-500 uppercase tracking-wider">Reservas</span>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-100 text-center">
+                <span className="block text-2xl font-bold text-amber-600">{userPhotos.length}</span>
+                <span className="text-xs text-stone-500 uppercase tracking-wider">Fotos</span>
+            </div>
+             <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-100 text-center">
+                <span className="block text-2xl font-bold text-blue-600">{userReviews.length}</span>
+                <span className="text-xs text-stone-500 uppercase tracking-wider">Reseñas</span>
+            </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="bg-white rounded-[2rem] shadow-xl shadow-stone-200/50 overflow-hidden min-h-[500px]">
+           <div className="flex border-b border-stone-100">
+               {['bookings', 'photos', 'reviews'].map(t => (
+                   <button 
+                     key={t}
+                     onClick={() => setTab(t)}
+                     className={`flex-1 py-4 text-sm font-bold uppercase tracking-wider transition-colors ${tab === t ? 'bg-stone-50 text-emerald-800 border-b-2 border-emerald-800' : 'text-stone-400 hover:text-stone-600'}`}
+                   >
+                     {t === 'bookings' ? 'Mis Reservas' : t === 'photos' ? 'Mis Fotos' : 'Mis Reseñas'}
+                   </button>
+               ))}
+           </div>
+           
+           <div className="p-8 bg-stone-50/30">
+               {tab === 'bookings' && (
+                   <div className="space-y-4">
+                       {userBookings.length === 0 && <p className="text-center text-stone-400 py-8">No tienes reservas registradas.</p>}
+                       {userBookings.map(booking => (
+                           <div key={booking.id} className="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 flex justify-between items-center">
+                               <div>
+                                   <p className="font-bold text-emerald-950">{booking.date} {booking.time && `a las ${booking.time}`}</p>
+                                   <p className="text-sm text-stone-500">{booking.occasion} - {booking.guests} Personas</p>
+                               </div>
+                               <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                                   booking.status === 'Accepted' ? 'bg-emerald-100 text-emerald-700' :
+                                   booking.status === 'Canceled' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+                               }`}>
+                                   {booking.status === 'Accepted' ? 'Aprobada' : booking.status === 'Canceled' ? 'Cancelada' : 'Pendiente'}
+                               </span>
+                           </div>
+                       ))}
+                   </div>
+               )}
+
+               {tab === 'photos' && (
+                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                       {userPhotos.length === 0 && <p className="col-span-full text-center text-stone-400 py-8">No has subido fotos aún.</p>}
+                       {userPhotos.map(photo => (
+                           <div key={photo.id} className="relative group rounded-xl overflow-hidden aspect-square">
+                               <img src={photo.url} className="w-full h-full object-cover" />
+                               <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                   <button 
+                                     onClick={() => onDeletePhoto(photo.id)}
+                                     className="bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-transform hover:scale-110"
+                                   >
+                                       <Trash2 size={16} />
+                                   </button>
+                               </div>
+                           </div>
+                       ))}
+                   </div>
+               )}
+
+                {tab === 'reviews' && (
+                   <div className="space-y-4">
+                       {userReviews.length === 0 && <p className="text-center text-stone-400 py-8">No has escrito reseñas.</p>}
+                       {userReviews.map(review => (
+                           <div key={review.id} className="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 relative group">
+                               <div className="flex justify-between items-start mb-2">
+                                   <div className="flex text-amber-400 text-xs">
+                                        {[...Array(5)].map((_, i) => (
+                                          <Star key={i} size={12} fill={i < review.rating ? "currentColor" : "none"} strokeWidth={i < review.rating ? 0 : 2} className={i < review.rating ? "" : "text-stone-300"} />
+                                        ))}
+                                   </div>
+                                   <button onClick={() => onDeleteReview(review.id)} className="text-stone-400 hover:text-red-500"><Trash2 size={14} /></button>
+                               </div>
+                               <p className="text-stone-600 text-sm italic">"{review.text}"</p>
+                           </div>
+                       ))}
+                   </div>
+               )}
+           </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const AdminDashboard = ({ bookings, photos, reviews, onUpdateBooking, onDeletePhoto, onDeleteReview }) => {
+  const [tab, setTab] = useState('bookings');
+  const [processingId, setProcessingId] = useState(null);
+
+  const totalBookings = bookings.length;
+  const pendingBookings = bookings.filter(b => b.status === 'Pending').length;
+  const acceptedBookings = bookings.filter(b => b.status === 'Accepted').length;
+
+  const handleAction = async (actionFn, id, ...args) => {
+    setProcessingId(id);
+    await actionFn(id, ...args);
+    setProcessingId(null);
+  };
+
+  const AdminStatCard = ({ title, value, icon: Icon, color }) => (
+    <div className="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 flex items-center gap-4">
+      <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${color === 'blue' ? 'bg-blue-100 text-blue-800' : color === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+        <Icon size={24} />
+      </div>
+      <div>
+        <p className="text-stone-500 text-xs font-bold uppercase tracking-wider">{title}</p>
+        <p className="text-2xl font-bold text-stone-800">{value}</p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-stone-50 pt-28 pb-20 px-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="mb-10">
+          <h1 className="text-3xl font-bold text-emerald-950 mb-2">Panel de Control</h1>
+          <p className="text-stone-500">Gestión integral de la plataforma.</p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+          <AdminStatCard title="Total Reservas" value={totalBookings} icon={LayoutDashboard} color="blue" />
+          <AdminStatCard title="Pendientes" value={pendingBookings} icon={AlertCircle} color="amber" />
+          <AdminStatCard title="Confirmadas" value={acceptedBookings} icon={CalendarCheck} color="emerald" />
+        </div>
+
+        <div className="bg-white rounded-[2.5rem] shadow-xl shadow-stone-200 border border-stone-100 overflow-hidden min-h-[600px]">
+          <div className="flex border-b border-stone-100 px-8 pt-8 gap-6 overflow-x-auto">
+            <button onClick={() => setTab('bookings')} className={`pb-4 text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${tab === 'bookings' ? 'border-emerald-600 text-emerald-800' : 'border-transparent text-stone-400 hover:text-stone-600'}`}><LayoutDashboard size={18} /> Reservas</button>
+            <button onClick={() => setTab('content')} className={`pb-4 text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${tab === 'content' ? 'border-emerald-600 text-emerald-800' : 'border-transparent text-stone-400 hover:text-stone-600'}`}><ImageIcon size={18} /> Galería</button>
+            <button onClick={() => setTab('reviews')} className={`pb-4 text-sm font-bold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${tab === 'reviews' ? 'border-emerald-600 text-emerald-800' : 'border-transparent text-stone-400 hover:text-stone-600'}`}><MessageCircle size={18} /> Reseñas</button>
+          </div>
+
+          <div className="p-4 md:p-8 bg-stone-50/50 min-h-[500px]">
+            {tab === 'bookings' && (
+              <div className="space-y-4">
+                {bookings.map(booking => (
+                  <motion.div key={booking.id} className="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+                     <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-2"><h3 className="font-bold text-lg text-emerald-950">{booking.name}</h3><span className="text-xs bg-stone-100 px-2 py-1 rounded text-stone-500">{booking.status}</span></div>
+                        <p className="text-sm text-stone-500">{booking.date} {booking.time && `| ${booking.time}`} | {booking.guests} pax | {booking.occasion}</p>
+                     </div>
+                     <div className="flex gap-2">
+                         {booking.status === 'Pending' && (
+                             <>
+                                <Button size="sm" variant="danger" onClick={() => handleAction(onUpdateBooking, booking.id, 'Canceled')} disabled={processingId===booking.id} className="!py-2 !px-3 text-xs">Rechazar</Button>
+                                <Button size="sm" variant="success" onClick={() => handleAction(onUpdateBooking, booking.id, 'Accepted')} disabled={processingId===booking.id} className="!py-2 !px-3 text-xs">Aprobar</Button>
+                             </>
+                         )}
+                     </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
+            
+            {tab === 'content' && (
+                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {photos.map(photo => (
+                        <div key={photo.id} className="relative group rounded-xl overflow-hidden aspect-square">
+                            <img src={photo.url} className="w-full h-full object-cover" />
+                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <button onClick={() => onDeletePhoto(photo.id)} className="bg-red-500 text-white p-2 rounded-full"><Trash2 size={16}/></button>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {tab === 'reviews' && (
+                <div className="space-y-4">
+                    {reviews.map(review => (
+                        <div key={review.id} className="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 relative">
+                             <div className="flex justify-between">
+                                 <p className="font-bold text-emerald-950 text-sm">{review.userName}</p>
+                                 <button onClick={() => onDeleteReview(review.id)} className="text-red-500 hover:bg-red-50 p-1 rounded"><Trash2 size={16}/></button>
+                             </div>
+                             <p className="text-stone-600 italic text-sm mt-2">"{review.text}"</p>
+                        </div>
+                    ))}
+                </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Navbar = ({ user, onViewChange, currentView, isScrolled }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  const navItems = [
+    { id: 'home', label: 'Inicio' },
+    { id: 'about', label: 'Quiénes Somos' },
+    { id: 'offerings', label: 'Servicios' },
+    { id: 'gallery', label: 'Galería' },
+    { id: 'contact', label: 'Reservar' },
+  ];
+
+  const handleNavClick = (id) => {
+    onViewChange(id);
+    setIsOpen(false);
+  };
+
+  return (
+    <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${isScrolled || (currentView !== 'home' && currentView !== 'about' && currentView !== 'offerings' && currentView !== 'contact') ? 'bg-white/90 backdrop-blur-xl py-3 shadow-lg' : 'bg-transparent py-6'}`}>
+      <div className="max-w-7xl mx-auto px-6 flex justify-between items-center">
+        <div onClick={() => onViewChange('home')} className="cursor-pointer font-serif text-2xl md:text-3xl font-bold text-emerald-950 tracking-tighter">
+          Marianita <span className="text-amber-600 font-light italic">de Jesús</span>
+        </div>
+        <div className="hidden md:flex items-center gap-8">
+          {navItems.map(item => (
+            <button 
+              key={item.id} 
+              onClick={() => onViewChange(item.id)} 
+              className={`text-sm font-medium transition-colors ${currentView === item.id ? 'text-amber-600' : 'text-stone-600 hover:text-emerald-900'}`}
+            >
+              {item.label}
+            </button>
+          ))}
+          {isAdmin && <Button variant="danger" onClick={() => onViewChange('admin')} className="!py-2 !px-4 text-xs font-bold shadow-red-200">PANEL ADMIN</Button>}
+          {user && !isAdmin && (
+             <Button variant="outline" onClick={() => onViewChange('user-dashboard')} className="!py-2 !px-4 text-xs flex items-center gap-2">
+                <UserCircle size={16} /> Mi Cuenta
+             </Button>
+          )}
+          {user ? (
+            <div className="flex items-center gap-3 pl-4 border-l border-stone-200">
+               <button onClick={() => signOut(auth)} className="text-stone-500 hover:text-red-500"><LogOut size={18} /></button>
+            </div>
+          ) : (
+            <Button variant="primary" onClick={() => onViewChange('login')} className="!py-2 !px-6 text-sm shadow-emerald-200">Acceder</Button>
+          )}
+        </div>
+        <button className="md:hidden text-emerald-950 p-2" onClick={() => setIsOpen(!isOpen)}>{isOpen ? <X size={24} /> : <Menu size={24} />}</button>
+      </div>
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: '100svh' }} exit={{ opacity: 0, height: 0 }} className="fixed inset-0 bg-white/95 backdrop-blur-xl z-40 flex flex-col pt-24 px-6 md:hidden">
+            <div className="flex flex-col gap-4">
+              {navItems.map(item => (
+                <button key={item.id} onClick={() => handleNavClick(item.id)} className="text-left px-6 py-4 rounded-2xl bg-stone-50 text-stone-800 text-lg font-medium">{item.label}</button>
+              ))}
+               {isAdmin && <button onClick={() => handleNavClick('admin')} className="text-left px-6 py-4 rounded-2xl bg-red-50 text-red-600 font-bold">Panel Admin</button>}
+               {user && !isAdmin && <button onClick={() => handleNavClick('user-dashboard')} className="text-left px-6 py-4 rounded-2xl bg-emerald-50 text-emerald-800 font-bold">Mi Cuenta</button>}
+              {user ? <button onClick={() => { signOut(auth); setIsOpen(false); }} className="text-left px-6 py-4 rounded-2xl bg-stone-100 text-stone-500 mt-4">Cerrar Sesión</button> : <Button onClick={() => handleNavClick('login')} className="w-full mt-4 !py-4 text-lg">Acceder</Button>}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </nav>
+  );
+};
+
+const Hero = ({ onBookNow }) => {
+  const { scrollY } = useScroll();
+  const y1 = useTransform(scrollY, [0, 500], [0, 200]);
+  const y2 = useTransform(scrollY, [0, 500], [0, -150]);
+
+  return (
+    <div className="relative min-h-[100svh] flex items-center overflow-hidden bg-stone-50">
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-0 right-0 w-[80vw] h-[80vw] md:w-[50vw] md:h-[50vw] bg-emerald-900/5 rounded-full blur-[100px] translate-x-1/3 -translate-y-1/3"></div>
+        <div className="absolute bottom-0 left-0 w-[90vw] h-[90vw] md:w-[60vw] md:h-[60vw] bg-amber-600/5 rounded-full blur-[120px] -translate-x-1/3 translate-y-1/3"></div>
+      </div>
+      <div className="max-w-7xl mx-auto px-6 w-full relative z-10 grid md:grid-cols-2 gap-12 lg:gap-24 items-center">
+        <motion.div initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8 }} style={{ y: y2 }} className="order-2 md:order-1 text-center md:text-left pt-8 md:pt-0">
+          <div className="inline-block px-4 py-1.5 rounded-full bg-white/50 backdrop-blur-sm border border-emerald-100 text-emerald-800 text-xs font-bold tracking-widest mb-6 uppercase shadow-sm">Exclusividad Total</div>
+          <h1 className="text-5xl md:text-7xl lg:text-8xl font-serif font-bold text-emerald-950 leading-[1.05] mb-6 md:mb-8 tracking-tight">Tu oasis privado <br />en plena <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-800 to-amber-600">naturaleza.</span></h1>
+          <p className="text-lg md:text-xl text-stone-600 mb-8 md:mb-10 leading-relaxed max-w-lg mx-auto md:mx-0">Un camino inolvidable te guía hacia la Quinta Marianita de Jesús. Descubre un espacio donde la rusticidad de la madera se funde con el lujo y la naturaleza.</p>
+          <div className="flex flex-col sm:flex-row gap-4 justify-center md:justify-start">
+            <Button onClick={onBookNow} variant="gold" className="w-full sm:w-auto shadow-xl">Reservar Ahora</Button>
+            <Button variant="outline" onClick={() => document.getElementById('about').scrollIntoView({behavior: 'smooth'})} className="w-full sm:w-auto">Descubrir Más</Button>
+          </div>
+        </motion.div>
+        <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 1 }} style={{ y: y1 }} className="order-1 md:order-2 relative h-[50svh] md:h-[750px] w-full rounded-[2.5rem] md:rounded-[3.5rem] overflow-hidden shadow-2xl shadow-emerald-900/20">
+          <img src="https://images.unsplash.com/photo-1589553416260-f586c8f1514f?auto=format&fit=crop&w=1000&q=80" className="absolute inset-0 w-full h-full object-cover" alt="Entrada Quinta Marianita" />
+          <div className="absolute inset-0 bg-gradient-to-t from-emerald-950/80 via-transparent to-transparent"></div>
+          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="absolute bottom-8 left-8 right-8 text-white backdrop-blur-md bg-white/10 p-6 rounded-3xl border border-white/20">
+            <div className="flex items-center gap-4">
+               <div className="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center border border-white/40"><Trees className="text-amber-300" size={24} /></div>
+               <div><p className="font-bold text-lg leading-tight">Entrada Principal</p><p className="text-sm text-white/80">Donde comienza la magia</p></div>
+            </div>
+          </motion.div>
+        </motion.div>
+      </div>
+      <motion.div animate={{ y: [0, 10, 0] }} transition={{ repeat: Infinity, duration: 2 }} className="absolute bottom-8 left-1/2 -translate-x-1/2 text-emerald-900/30 md:block hidden"><ChevronDown size={32} /></motion.div>
+    </div>
+  );
+};
+
+const Footer = () => (
+    <footer className="bg-emerald-950 text-white/60 py-12 px-6 border-t border-white/10">
+      <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-8">
+        <div className="text-center md:text-left"><h4 className="text-white font-serif font-bold text-xl mb-2">Quinta Marianita</h4><p className="text-sm">© 2026 Todos los derechos reservados.</p></div>
+        <div className="flex gap-6 items-center">
+          <a href="https://www.facebook.com/Quinta-recreacional-Marianita-de-Jesus-107005494487735/?ref=page_internal" target="_blank" rel="noopener noreferrer" className="hover:text-amber-400 transition-colors"><Facebook size={20} /></a>
+          <a href="https://www.tiktok.com/@marianitadejesussantaana?is_from_webapp=1&sender_device=pc" target="_blank" rel="noopener noreferrer" className="hover:text-amber-400 transition-colors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" /></svg></a>
+          <a href="mailto:marianitadejesusinfoec@proton.me" className="hover:text-amber-400 transition-colors"><Mail size={20} /></a>
+        </div>
+        <div className="flex gap-6 text-sm"><a href="#" className="hover:text-white">Privacidad</a><a href="#" className="hover:text-white">Términos</a></div>
+      </div>
+    </footer>
+);
+
+// --- MAIN APP COMPONENT ---
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [currentView, setCurrentView] = useState('home');
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [bookings, setBookings] = useState([]);
+  const [photos, setPhotos] = useState(HARDCODED_PHOTOS);
+  const [reviews, setReviews] = useState([]);
+
+  useEffect(() => {
+    const initAuth = async () => {
+      try { if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token); else await signInAnonymously(auth); } catch (error) { console.error("Auth init error:", error); }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  const handleManualLogin = (mockUser) => {
+      setUser(mockUser);
+      setShowAuthModal(false);
+  };
+
+  useEffect(() => {
+    const photosQ = query(collection(db, 'artifacts', appId, 'public', 'data', 'photos'), orderBy('createdAt', 'desc'));
+    const unsubPhotos = onSnapshot(photosQ, (snapshot) => {
+      const fetchedPhotos = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setPhotos([...HARDCODED_PHOTOS, ...fetchedPhotos]);
+    }, (err) => console.log("Photos sync error", err));
+    
+    // Reviews Listener
+    const reviewsQ = query(collection(db, 'artifacts', appId, 'public', 'data', 'reviews'), orderBy('createdAt', 'desc'));
+    const unsubReviews = onSnapshot(reviewsQ, (snapshot) => {
+        setReviews(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    }, (err) => console.log("Reviews sync error", err));
+
+    let unsubBookings = () => {};
+    // Load bookings for admin OR for the current user
+    if (user) {
+        let bookingsQ;
+        if (user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+            bookingsQ = query(collection(db, 'artifacts', appId, 'public', 'data', 'bookings'), orderBy('createdAt', 'desc'));
+        } else {
+             // For normal users, we might want to filter, but for this demo structure where collections are public/data
+             // we fetch all and filter in frontend for the user dashboard to keep it simple with the existing Rules.
+             bookingsQ = query(collection(db, 'artifacts', appId, 'public', 'data', 'bookings'), orderBy('createdAt', 'desc'));
+        }
+        unsubBookings = onSnapshot(bookingsQ, (snapshot) => {
+             setBookings(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        }, (err) => console.log("Bookings error", err));
+    }
+    return () => { unsubPhotos(); unsubBookings(); unsubReviews(); }
+  }, [user]);
+
+  useEffect(() => {
+    const handleScroll = () => setIsScrolled(window.scrollY > 50);
+    window.addEventListener('scroll', handleScroll);
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  const handleBooking = async (data) => {
+    try { 
+        await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'bookings'), { 
+            ...data, 
+            userId: user ? user.uid : 'guest', 
+            status: 'Pending', 
+            createdAt: serverTimestamp() 
+        }); 
+    } catch (e) { console.error("Error booking", e); }
+  };
+
+  const handlePhotoUpload = async (base64Url) => {
+    if (!user) return;
+    try { await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'photos'), { url: base64Url, userEmail: user.email, isAnonymous: user.isAnonymous, userId: user.uid, createdAt: serverTimestamp() }); } catch (e) { console.error("Error uploading", e); }
+  };
+
+  const handleUpdateBooking = async (id, status) => { try { await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'bookings', id), { status }); } catch (e) { console.error(e); } };
+  
+  const handleDeletePhoto = async (id) => { 
+      try { 
+          if (!id.startsWith('stock-')) await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'photos', id)); 
+          else alert("No se pueden eliminar las fotos de stock del sistema."); 
+      } catch (e) { console.error(e); } 
+  };
+
+  const handleAddReview = async (text, rating) => {
+      if (!user) return;
+      try {
+        await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'reviews'), {
+            text, rating,
+            userId: user.uid,
+            userName: user.displayName || (user.email ? user.email.split('@')[0] : 'Invitado'),
+            createdAt: serverTimestamp()
+        });
+      } catch (e) { console.error("Error adding review", e); }
+  };
+
+  const handleDeleteReview = async (id) => {
+      try { await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reviews', id)); } catch (e) { console.error(e); }
+  };
+
+  const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  return (
+    <div className="font-sans bg-stone-50 min-h-screen text-stone-800 selection:bg-amber-200 selection:text-amber-900">
+      <Navbar 
+        user={user} 
+        currentView={currentView} 
+        onViewChange={(view) => {
+             if (view === 'login') {
+               setShowAuthModal(true);
+             } else if (view === 'gallery' || view === 'admin' || view === 'user-dashboard') {
+               setCurrentView(view);
+               window.scrollTo(0, 0);
+             } else {
+               if (currentView !== 'home') {
+                 setCurrentView('home');
+                 setTimeout(() => document.getElementById(view)?.scrollIntoView({ behavior: 'smooth' }), 100);
+               } else {
+                 document.getElementById(view)?.scrollIntoView({ behavior: 'smooth' });
+               }
+             }
+        }} 
+        isScrolled={isScrolled} 
+      />
+      
+      {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} onLoginSuccess={() => setShowAuthModal(false)} onManualLogin={handleManualLogin} />}
+      
+      {currentView === 'admin' && isAdmin ? (
+         <AdminDashboard bookings={bookings} photos={photos} reviews={reviews} onUpdateBooking={handleUpdateBooking} onDeletePhoto={handleDeletePhoto} onDeleteReview={handleDeleteReview} />
+      ) : currentView === 'user-dashboard' && user ? (
+         <UserDashboard user={user} bookings={bookings} photos={photos} reviews={reviews} onDeletePhoto={handleDeletePhoto} onDeleteReview={handleDeleteReview} onBack={() => setCurrentView('home')} />
+      ) : currentView === 'gallery' ? (
+         <GalleryView user={user} photos={photos} onUpload={handlePhotoUpload} onDelete={handleDeletePhoto} onBack={() => setCurrentView('home')} />
+      ) : (
+        <main>
+           <Hero onBookNow={() => { document.getElementById('contact').scrollIntoView({behavior:'smooth'}); }} />
+           <About />
+           <Amenities />
+           <ReviewsSection user={user} reviews={reviews} onAddReview={handleAddReview} onDeleteReview={handleDeleteReview} onViewLogin={() => setShowAuthModal(true)} />
+           <BookingSection user={user} onBook={handleBooking} onViewLogin={() => setShowAuthModal(true)} />
+           <AIConcierge />
+        </main>
+      )}
+      <Footer />
+    </div>
+  );
+}
